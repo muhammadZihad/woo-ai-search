@@ -1,0 +1,57 @@
+/**
+ * WC Semantic Search - Admin Styles.
+ *
+ * Styles for the plugin settings page.
+ *
+ * @package WC_Semantic_Search
+ * @since   1.0.0
+ */
+
+/* Index status section */
+.wcss-index-status {
+	background: #fff;
+	border: 1px solid #c3c4c7;
+	border-left: 4px solid #2271b1;
+	padding: 16px 20px;
+	margin-top: 20px;
+	max-width: 800px;
+}
+
+.wcss-index-status h2 {
+	margin-top: 0;
+	font-size: 1.2em;
+}
+
+/* Reindex button area */
+#wcss-reindex-btn {
+	margin-right: 8px;
+}
+
+#wcss-reindex-spinner {
+	vertical-align: middle;
+}
+
+#wcss-reindex-message {
+	margin-top: 12px;
+}
+
+#wcss-reindex-message .notice {
+	margin: 0;
+}
+
+/* Provider and storage conditional rows - hidden by default via JS */
+.wcss-provider-row,
+.wcss-storage-row {
+	display: none;
+}
+
+/* Make password fields consistent width */
+.form-table input[type="password"].regular-text,
+.form-table input[type="url"].regular-text {
+	width: 25em;
+}
+
+/* Settings page select fields */
+.form-table select {
+	min-width: 200px;
+}

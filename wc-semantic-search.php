@@ -87,6 +87,8 @@ function wcss_autoloader( $class_name ) {
 	// Determine file prefix based on whether this is an interface.
 	if ( substr( $class_file, -10 ) === '_Interface' ) {
 		$file_prefix = 'interface-';
+		// Strip the _Interface suffix since the file prefix already indicates the type.
+		$class_file = substr( $class_file, 0, -10 );
 	} else {
 		$file_prefix = 'class-';
 	}
