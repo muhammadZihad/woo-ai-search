@@ -88,6 +88,8 @@ class Settings_Page {
 		add_action( 'admin_init', array( $this, 'register_settings' ) );
 		add_action( 'wp_ajax_wcss_reindex', array( $this, 'ajax_reindex' ) );
 		add_action( 'wp_ajax_wcss_reindex_now', array( $this, 'ajax_reindex_now' ) );
+		add_action( 'wp_ajax_wcss_migrate_storage', array( $this, 'ajax_migrate_storage' ) );
+		add_action( 'wp_ajax_wcss_dismiss_migration', array( $this, 'ajax_dismiss_migration' ) );
 		add_action( 'admin_enqueue_scripts', array( $this, 'enqueue_assets' ) );
 		add_action( 'admin_notices', array( $this, 'display_admin_notices' ) );
 	}
@@ -276,13 +278,41 @@ class Settings_Page {
 
 		// Detect provider change and set reindex notice.
 		$old_provider = isset( $old['embedding_provider'] ) ? $old['embedding_provider'] : '';
-
-		if (
+		$provider_changed = (
 			! empty( $sanitized['embedding_provider'] )
 			&& $sanitized['embedding_provider'] !== $old_provider
 			&& ! empty( $old_provider )
-		) {
+		);
+
+		if ( $provider_changed ) {
 			set_transient( 'wcss_reindex_notice', true, DAY_IN_SECONDS );
+			// Clear any pending migration — old vectors have wrong dimensions now.
+			delete_transient( 'wcss_storage_migration_pending' );
+		}
+
+		// Detect storage backend change and set migration transient.
+		$old_storage = isset( $old['vector_storage'] ) ? $old['vector_storage'] : 'mysql';
+		$new_storage = $sanitized['vector_storage'];
+
+		if ( $new_storage !== $old_storage && ! empty( $old_storage ) ) {
+			if ( $provider_changed ) {
+				// Provider also changed — vectors are incompatible, need full reindex instead of migration.
+				delete_transient( 'wcss_storage_migration_pending' );
+			} elseif ( 'mysql' === $new_storage ) {
+				// Switching back to MySQL — no migration needed, MySQL already has all data.
+				delete_transient( 'wcss_storage_migration_pending' );
+				set_transient( 'wcss_storage_switch_mysql_notice', true, DAY_IN_SECONDS );
+			} else {
+				// Switching to an external driver — need to migrate from MySQL.
+				set_transient(
+					'wcss_storage_migration_pending',
+					array(
+						'from' => $old_storage,
+						'to'   => $new_storage,
+					),
+					DAY_IN_SECONDS
+				);
+			}
 		}
 
 		return $sanitized;
@@ -881,14 +911,17 @@ class Settings_Page {
 			'wcss-admin',
 			'wcss_admin',
 			array(
-				'ajax_url'           => admin_url( 'admin-ajax.php' ),
-				'nonce'              => wp_create_nonce( 'wcss_reindex_nonce' ),
-				'reindex_confirm'    => esc_html__( 'Are you sure you want to reindex all products? This will use API credits.', 'wc-semantic-search' ),
-				'reindex_now_confirm' => esc_html__( 'This will reindex all products synchronously right now. The page will be busy until complete. Continue?', 'wc-semantic-search' ),
-				'reindexing'         => esc_html__( 'Scheduling...', 'wc-semantic-search' ),
-				'reindex_text'       => esc_html__( 'Reindex in Background', 'wc-semantic-search' ),
-				'reindex_now_text'   => esc_html__( 'Reindex Now', 'wc-semantic-search' ),
-				'reindexing_now'     => esc_html__( 'Indexing...', 'wc-semantic-search' ),
+				'ajax_url'             => admin_url( 'admin-ajax.php' ),
+				'nonce'                => wp_create_nonce( 'wcss_reindex_nonce' ),
+				'reindex_confirm'      => esc_html__( 'Are you sure you want to reindex all products? This will use API credits.', 'wc-semantic-search' ),
+				'reindex_now_confirm'  => esc_html__( 'This will reindex all products synchronously right now. The page will be busy until complete. Continue?', 'wc-semantic-search' ),
+				'reindexing'           => esc_html__( 'Scheduling...', 'wc-semantic-search' ),
+				'reindex_text'         => esc_html__( 'Reindex in Background', 'wc-semantic-search' ),
+				'reindex_now_text'     => esc_html__( 'Reindex Now', 'wc-semantic-search' ),
+				'reindexing_now'       => esc_html__( 'Indexing...', 'wc-semantic-search' ),
+				'migrate_confirm'      => esc_html__( 'This will copy all vectors from MySQL to the new storage backend. Continue?', 'wc-semantic-search' ),
+				'migrating'            => esc_html__( 'Migrating...', 'wc-semantic-search' ),
+				'migrate_text'         => esc_html__( 'Migrate Now', 'wc-semantic-search' ),
 			)
 		);
 	}
@@ -897,10 +930,12 @@ class Settings_Page {
 	 * Display admin notices (e.g., reindex notice after provider change).
 	 *
 	 * @since 1.0.0
+	 * @since 1.1.0 Added migration and MySQL switch notices.
 	 *
 	 * @return void
 	 */
 	public function display_admin_notices() {
+		// Reindex notice (provider changed).
 		if ( get_transient( 'wcss_reindex_notice' ) ) {
 			echo '<div class="notice notice-warning is-dismissible">';
 			echo '<p>';
@@ -915,5 +950,195 @@ class Settings_Page {
 			echo '</div>';
 			delete_transient( 'wcss_reindex_notice' );
 		}
+
+		// MySQL switch notice (no migration needed).
+		if ( get_transient( 'wcss_storage_switch_mysql_notice' ) ) {
+			echo '<div class="notice notice-success is-dismissible">';
+			echo '<p>';
+			echo esc_html__(
+				'WC Semantic Search: Storage switched to MySQL. No migration needed — MySQL already has all your vector data.',
+				'wc-semantic-search'
+			);
+			echo '</p>';
+			echo '</div>';
+			delete_transient( 'wcss_storage_switch_mysql_notice' );
+		}
+
+		// Migration notice (storage changed to an external driver).
+		$migration = get_transient( 'wcss_storage_migration_pending' );
+
+		if ( is_array( $migration ) && ! empty( $migration['to'] ) ) {
+			$storage_labels = array(
+				'mysql'    => __( 'MySQL', 'wc-semantic-search' ),
+				'pinecone' => __( 'Pinecone', 'wc-semantic-search' ),
+				'supabase' => __( 'Supabase', 'wc-semantic-search' ),
+			);
+
+			$target_label = isset( $storage_labels[ $migration['to'] ] )
+				? $storage_labels[ $migration['to'] ]
+				: esc_html( $migration['to'] );
+
+			echo '<div class="notice notice-info wcss-migration-notice" id="wcss-migration-notice">';
+			echo '<p>';
+			printf(
+				/* translators: %s: name of the new storage backend. */
+				esc_html__( 'WC Semantic Search: Storage changed to %s. Migrate existing vectors to the new backend?', 'wc-semantic-search' ),
+				'<strong>' . esc_html( $target_label ) . '</strong>'
+			);
+			echo '</p>';
+			echo '<p>';
+			echo '<button type="button" id="wcss-migrate-now-btn" class="button button-primary">';
+			echo esc_html__( 'Migrate Now', 'wc-semantic-search' );
+			echo '</button>';
+			echo ' <button type="button" id="wcss-dismiss-migration-btn" class="button button-secondary">';
+			echo esc_html__( 'Dismiss', 'wc-semantic-search' );
+			echo '</button>';
+			echo ' <span id="wcss-migrate-spinner" class="spinner" style="float: none;"></span>';
+			echo '</p>';
+			echo '<div id="wcss-migrate-progress" style="display: none;">';
+			echo '<div class="wcss-progress-bar">';
+			echo '<div class="wcss-progress-bar__fill" id="wcss-migrate-progress-fill"></div>';
+			echo '</div>';
+			echo '<p class="wcss-progress-text" id="wcss-migrate-progress-text"></p>';
+			echo '</div>';
+			echo '<div id="wcss-migrate-message"></div>';
+			echo '</div>';
+		}
+	}
+
+	/**
+	 * Handle the AJAX storage migration request.
+	 *
+	 * Processes a single batch of vectors per request and returns progress
+	 * data so the JS client can call back for the next batch until complete.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @return void
+	 */
+	public function ajax_migrate_storage() {
+		check_ajax_referer( 'wcss_reindex_nonce', 'nonce' );
+
+		if ( ! current_user_can( 'manage_woocommerce' ) ) {
+			wp_send_json_error(
+				array( 'message' => esc_html__( 'You do not have permission to perform this action.', 'wc-semantic-search' ) )
+			);
+		}
+
+		$migration = get_transient( 'wcss_storage_migration_pending' );
+
+		if ( ! is_array( $migration ) || empty( $migration['to'] ) ) {
+			wp_send_json_error(
+				array( 'message' => esc_html__( 'No pending migration found.', 'wc-semantic-search' ) )
+			);
+		}
+
+		$target_slug = $migration['to'];
+		$settings    = \WCSS\Plugin::get_settings();
+		$target      = \WCSS\Plugin::build_storage_from_slug( $target_slug, $settings );
+
+		if ( ! $target ) {
+			wp_send_json_error(
+				array(
+					'message' => sprintf(
+						/* translators: %s: storage backend name. */
+						esc_html__( 'Failed to initialize %s storage. Check your configuration.', 'wc-semantic-search' ),
+						esc_html( $target_slug )
+					),
+				)
+			);
+		}
+
+		$mysql = \WCSS\Plugin::build_mysql_storage();
+
+		$page       = isset( $_POST['page'] ) ? absint( $_POST['page'] ) : 1;
+		$batch_size = 50;
+
+		// Get total vectors in MySQL for progress.
+		$total_vectors = $mysql->get_indexed_count();
+
+		$migration_service = new \WCSS\Services\Migration_Service( $mysql, $target );
+		$result            = $migration_service->migrate_batch( $page, $batch_size );
+
+		// Carry forward cumulative counters.
+		$cumulative_migrated = ( isset( $_POST['cumulative_migrated'] ) ? absint( $_POST['cumulative_migrated'] ) : 0 ) + $result['migrated'];
+		$cumulative_errors   = ( isset( $_POST['cumulative_errors'] ) ? absint( $_POST['cumulative_errors'] ) : 0 ) + $result['errors'];
+
+		$done = ! $result['has_more'];
+
+		$storage_labels = array(
+			'pinecone' => __( 'Pinecone', 'wc-semantic-search' ),
+			'supabase' => __( 'Supabase', 'wc-semantic-search' ),
+		);
+
+		$target_label = isset( $storage_labels[ $target_slug ] )
+			? $storage_labels[ $target_slug ]
+			: esc_html( $target_slug );
+
+		if ( $done ) {
+			// Clear the migration transient upon completion.
+			delete_transient( 'wcss_storage_migration_pending' );
+
+			if ( $cumulative_errors > 0 ) {
+				$message = sprintf(
+					/* translators: 1: migrated count, 2: target name, 3: error count. */
+					esc_html__( 'Migration complete. %1$d vectors migrated to %2$s. %3$d errors occurred.', 'wc-semantic-search' ),
+					$cumulative_migrated,
+					esc_html( $target_label ),
+					$cumulative_errors
+				);
+			} else {
+				$message = sprintf(
+					/* translators: 1: migrated count, 2: target name. */
+					esc_html__( 'Migration complete! %1$d vectors migrated to %2$s. 0 errors.', 'wc-semantic-search' ),
+					$cumulative_migrated,
+					esc_html( $target_label )
+				);
+			}
+		} else {
+			$items_done = min( $page * $batch_size, $total_vectors );
+			$message    = sprintf(
+				/* translators: 1: progress count, 2: total, 3: target name. */
+				esc_html__( 'Migrating %1$d of %2$d vectors to %3$s...', 'wc-semantic-search' ),
+				$items_done,
+				$total_vectors,
+				esc_html( $target_label )
+			);
+		}
+
+		wp_send_json_success(
+			array(
+				'done'                => $done,
+				'next_page'           => $page + 1,
+				'items_done'          => $done ? $total_vectors : min( $page * $batch_size, $total_vectors ),
+				'total'               => $total_vectors,
+				'cumulative_migrated' => $cumulative_migrated,
+				'cumulative_errors'   => $cumulative_errors,
+				'message'             => $message,
+			)
+		);
+	}
+
+	/**
+	 * Handle the AJAX dismiss migration notice request.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @return void
+	 */
+	public function ajax_dismiss_migration() {
+		check_ajax_referer( 'wcss_reindex_nonce', 'nonce' );
+
+		if ( ! current_user_can( 'manage_woocommerce' ) ) {
+			wp_send_json_error(
+				array( 'message' => esc_html__( 'You do not have permission to perform this action.', 'wc-semantic-search' ) )
+			);
+		}
+
+		delete_transient( 'wcss_storage_migration_pending' );
+
+		wp_send_json_success(
+			array( 'message' => esc_html__( 'Migration notice dismissed.', 'wc-semantic-search' ) )
+		);
 	}
 }

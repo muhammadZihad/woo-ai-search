@@ -84,4 +84,19 @@ interface Vector_Storage_Interface {
 	 * @return string The content hash, or empty string.
 	 */
 	public function get_content_hash( int $product_id ): string;
+
+	/**
+	 * Get a paginated list of all stored vectors.
+	 *
+	 * Used for migrating data between storage backends. Each element is an
+	 * associative array with keys: 'product_id' (int), 'embedding' (float[]),
+	 * and 'content_hash' (string).
+	 *
+	 * @since 1.1.0
+	 *
+	 * @param int $page  The page number (1-based).
+	 * @param int $limit The number of vectors per page.
+	 * @return array Array of vector data arrays.
+	 */
+	public function get_all_vectors( int $page, int $limit = 50 ): array;
 }

@@ -291,4 +291,19 @@ class Supabase_Storage implements Vector_Storage_Interface {
 
 		return '';
 	}
+
+	/**
+	 * Get a paginated list of all stored vectors.
+	 *
+	 * Not used for Supabase — MySQL is the canonical source for migrations.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @param int $page  The page number (1-based).
+	 * @param int $limit The number of vectors per page.
+	 * @return array Always returns empty array.
+	 */
+	public function get_all_vectors( int $page, int $limit = 50 ): array {
+		return array();
+	}
 }

@@ -14,6 +14,7 @@ use WCSS\Providers\OpenAI_Provider;
 use WCSS\Providers\Gemini_Provider;
 use WCSS\Providers\Cohere_Provider;
 use WCSS\Storage\MySQL_Storage;
+use WCSS\Storage\Dual_Write_Storage;
 use WCSS\Services\Embedding_Service;
 use WCSS\Services\Product_Text_Builder;
 use WCSS\Services\Indexing_Service;
@@ -166,36 +167,86 @@ class Plugin {
 	/**
 	 * Build the vector storage backend based on plugin settings.
 	 *
-	 * Falls back to MySQL if the selected backend is not configured.
+	 * When an external driver is configured, wraps it in Dual_Write_Storage
+	 * so that MySQL always holds a canonical copy of all vectors.
 	 *
 	 * @since 1.0.0
+	 * @since 1.1.0 Uses Dual_Write_Storage for external drivers.
 	 *
 	 * @return Vector_Storage_Interface The storage instance.
 	 */
 	private static function build_storage() {
+		$mysql    = self::build_mysql_storage();
+		$external = self::build_external_storage();
+
+		if ( $external ) {
+			return new Dual_Write_Storage( $mysql, $external );
+		}
+
+		return $mysql;
+	}
+
+	/**
+	 * Build the canonical MySQL storage instance.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @return MySQL_Storage The MySQL storage instance.
+	 */
+	public static function build_mysql_storage() {
 		global $wpdb;
+		return new MySQL_Storage( $wpdb );
+	}
 
-		$storage_slug = self::$settings['vector_storage'];
+	/**
+	 * Build an external storage driver based on current settings, or null.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @return Vector_Storage_Interface|null The external storage, or null if not configured / using MySQL.
+	 */
+	public static function build_external_storage() {
+		$settings     = self::$settings ?: self::get_settings();
+		$storage_slug = $settings['vector_storage'];
 
-		switch ( $storage_slug ) {
+		return self::build_storage_from_slug( $storage_slug, $settings );
+	}
+
+	/**
+	 * Build a specific storage driver from its slug.
+	 *
+	 * Returns a non-MySQL storage instance for external drivers, or null if
+	 * the slug is 'mysql' or the required credentials are missing.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @param string $slug     The storage driver slug (mysql, pinecone, supabase).
+	 * @param array  $settings Optional settings array; defaults to current plugin settings.
+	 * @return Vector_Storage_Interface|null The storage instance, or null.
+	 */
+	public static function build_storage_from_slug( string $slug, array $settings = array() ) {
+		if ( empty( $settings ) ) {
+			$settings = self::$settings ?: self::get_settings();
+		}
+
+		switch ( $slug ) {
 			case 'pinecone':
-				$api_key   = self::$settings['pinecone_api_key'];
-				$index_url = self::$settings['pinecone_index_url'];
+				$api_key   = $settings['pinecone_api_key'] ?? '';
+				$index_url = $settings['pinecone_index_url'] ?? '';
 				if ( ! empty( $api_key ) && ! empty( $index_url ) ) {
 					return new \WCSS\Storage\Pinecone_Storage( $api_key, $index_url );
 				}
 				break;
 
 			case 'supabase':
-				$url     = self::$settings['supabase_url'];
-				$api_key = self::$settings['supabase_api_key'];
+				$url     = $settings['supabase_url'] ?? '';
+				$api_key = $settings['supabase_api_key'] ?? '';
 				if ( ! empty( $url ) && ! empty( $api_key ) ) {
 					return new \WCSS\Storage\Supabase_Storage( $url, $api_key );
 				}
 				break;
 		}
 
-		// Default: MySQL storage — always available.
-		return new MySQL_Storage( $wpdb );
+		return null;
 	}
 }

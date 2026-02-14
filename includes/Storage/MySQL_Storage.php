@@ -227,6 +227,52 @@ class MySQL_Storage implements Vector_Storage_Interface {
 	}
 
 	/**
+	 * Get a paginated list of all stored vectors.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @param int $page  The page number (1-based).
+	 * @param int $limit The number of vectors per page.
+	 * @return array Array of vector data arrays with 'product_id', 'embedding', 'content_hash'.
+	 */
+	public function get_all_vectors( int $page, int $limit = 50 ): array {
+		$table  = $this->get_table_name();
+		$offset = ( $page - 1 ) * $limit;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery
+		$rows = $this->wpdb->get_results(
+			$this->wpdb->prepare(
+				"SELECT product_id, embedding, content_hash FROM {$table} ORDER BY id ASC LIMIT %d OFFSET %d",
+				$limit,
+				$offset
+			),
+			ARRAY_A
+		);
+
+		if ( empty( $rows ) ) {
+			return array();
+		}
+
+		$vectors = array();
+
+		foreach ( $rows as $row ) {
+			$embedding = json_decode( $row['embedding'], true );
+
+			if ( ! is_array( $embedding ) || empty( $embedding ) ) {
+				continue;
+			}
+
+			$vectors[] = array(
+				'product_id'   => (int) $row['product_id'],
+				'embedding'    => $embedding,
+				'content_hash' => (string) $row['content_hash'],
+			);
+		}
+
+		return $vectors;
+	}
+
+	/**
 	 * Compute the cosine similarity between two vectors.
 	 *
 	 * Cosine similarity = (A . B) / (||A|| * ||B||)

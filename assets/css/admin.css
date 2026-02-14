@@ -94,3 +94,20 @@
 .form-table select {
 	min-width: 200px;
 }
+
+/* Migration notice */
+.wcss-migration-notice .button {
+	margin-right: 4px;
+}
+
+#wcss-migrate-progress {
+	margin-top: 12px;
+}
+
+#wcss-migrate-message {
+	margin-top: 12px;
+}
+
+#wcss-migrate-message .notice {
+	margin: 0;
+}

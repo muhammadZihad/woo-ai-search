@@ -92,11 +92,25 @@ class Pinecone_Storage implements Vector_Storage_Interface {
 		);
 
 		if ( is_wp_error( $response ) ) {
-			error_log( '[WC Semantic Search] Pinecone upsert error: ' . $response->get_error_message() );
+			error_log( '[WC Semantic Search] Pinecone upsert WP error: ' . $response->get_error_message() );
 			return false;
 		}
 
-		return 200 === wp_remote_retrieve_response_code( $response );
+		$status_code = wp_remote_retrieve_response_code( $response );
+
+		if ( 200 !== $status_code ) {
+			error_log(
+				sprintf(
+					'[WC Semantic Search] Pinecone upsert HTTP %d for product %d: %s',
+					$status_code,
+					$product_id,
+					wp_remote_retrieve_body( $response )
+				)
+			);
+			return false;
+		}
+
+		return true;
 	}
 
 	/**
@@ -262,5 +276,20 @@ class Pinecone_Storage implements Vector_Storage_Interface {
 	 */
 	public function get_content_hash( int $product_id ): string {
 		return '';
+	}
+
+	/**
+	 * Get a paginated list of all stored vectors.
+	 *
+	 * Not used for Pinecone — MySQL is the canonical source for migrations.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @param int $page  The page number (1-based).
+	 * @param int $limit The number of vectors per page.
+	 * @return array Always returns empty array.
+	 */
+	public function get_all_vectors( int $page, int $limit = 50 ): array {
+		return array();
 	}
 }
