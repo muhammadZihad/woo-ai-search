@@ -1,7 +1,7 @@
 /**
  * WC Semantic Search - Admin JavaScript.
  *
- * Handles the reindex AJAX action and conditional field visibility
+ * Handles the reindex AJAX actions and conditional field visibility
  * on the plugin settings page.
  *
  * @package WC_Semantic_Search
@@ -43,7 +43,18 @@
 	}
 
 	/**
-	 * Handle the reindex button click.
+	 * Disable or enable both reindex buttons.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @param {boolean} disabled Whether to disable the buttons.
+	 */
+	function setButtonsDisabled( disabled ) {
+		$( '#wcss-reindex-btn, #wcss-reindex-now-btn' ).prop( 'disabled', disabled );
+	}
+
+	/**
+	 * Handle the background reindex button click.
 	 *
 	 * @since 1.0.0
 	 */
@@ -59,9 +70,11 @@
 			var $spinner = $( '#wcss-reindex-spinner' );
 			var $message = $( '#wcss-reindex-message' );
 
-			$button.prop( 'disabled', true ).text( wcss_admin.reindexing );
+			setButtonsDisabled( true );
+			$button.text( wcss_admin.reindexing );
 			$spinner.addClass( 'is-active' );
 			$message.html( '' );
+			$( '#wcss-reindex-progress' ).hide();
 
 			$.ajax( {
 				url:      wcss_admin.ajax_url,
@@ -94,10 +107,145 @@
 					);
 				},
 				complete: function() {
-					$button.prop( 'disabled', false ).text( wcss_admin.reindex_text );
+					setButtonsDisabled( false );
+					$button.text( wcss_admin.reindex_text );
 					$spinner.removeClass( 'is-active' );
 				}
 			} );
+		} );
+	}
+
+	/**
+	 * Handle the synchronous "Reindex Now" button click.
+	 *
+	 * Sends batched AJAX requests, processing a few products per call,
+	 * and displays a progress bar with live status updates including
+	 * error counts and details.
+	 *
+	 * @since 1.1.0
+	 */
+	function handleReindexNow() {
+		$( '#wcss-reindex-now-btn' ).on( 'click', function( e ) {
+			e.preventDefault();
+
+			if ( ! confirm( wcss_admin.reindex_now_confirm ) ) {
+				return;
+			}
+
+			var $button   = $( this );
+			var $spinner  = $( '#wcss-reindex-spinner' );
+			var $message  = $( '#wcss-reindex-message' );
+			var $progress = $( '#wcss-reindex-progress' );
+			var $fill     = $( '#wcss-progress-fill' );
+			var $text     = $( '#wcss-progress-text' );
+
+			setButtonsDisabled( true );
+			$button.text( wcss_admin.reindexing_now );
+			$spinner.addClass( 'is-active' );
+			$message.html( '' );
+			$progress.show();
+			$fill.css( 'width', '0%' ).removeClass( 'wcss-progress-bar__fill--error' );
+			$text.text( '' );
+
+			processBatch( 1, 0, 0, 0 );
+
+			/**
+			 * Process a single batch and recurse until done.
+			 *
+			 * @param {number} page              The batch page number (1-based).
+			 * @param {number} cumulativeIndexed  Running total of successfully indexed.
+			 * @param {number} cumulativeSkipped  Running total of skipped (unchanged).
+			 * @param {number} cumulativeErrors   Running total of errors.
+			 */
+			function processBatch( page, cumulativeIndexed, cumulativeSkipped, cumulativeErrors ) {
+				$.ajax( {
+					url:      wcss_admin.ajax_url,
+					type:     'POST',
+					dataType: 'json',
+					data:     {
+						action:             'wcss_reindex_now',
+						nonce:              wcss_admin.nonce,
+						page:               page,
+						cumulative_indexed: cumulativeIndexed,
+						cumulative_skipped: cumulativeSkipped,
+						cumulative_errors:  cumulativeErrors
+					},
+					success: function( response ) {
+						if ( ! response.success ) {
+							// Hard failure — abort entirely.
+							$fill.css( 'width', '100%' ).addClass( 'wcss-progress-bar__fill--error' );
+							$message.html(
+								'<div class="notice notice-error inline"><p><strong>' +
+								response.data.message +
+								'</strong></p></div>'
+							);
+							finishReindex();
+							return;
+						}
+
+						var data    = response.data;
+						var percent = data.total > 0
+							? Math.round( ( data.items_done / data.total ) * 100 )
+							: 100;
+
+						$fill.css( 'width', percent + '%' );
+						$text.text( data.message );
+
+						if ( data.done ) {
+							$fill.css( 'width', '100%' );
+
+							// Choose notice type based on results.
+							var noticeType = 'success';
+							if ( data.cumulative_errors > 0 && data.cumulative_indexed === 0 ) {
+								noticeType = 'error';
+								$fill.addClass( 'wcss-progress-bar__fill--error' );
+							} else if ( data.cumulative_errors > 0 ) {
+								noticeType = 'warning';
+								$fill.addClass( 'wcss-progress-bar__fill--warning' );
+							}
+
+							var html = '<div class="notice notice-' + noticeType + ' inline"><p>' +
+								data.message + '</p>';
+
+							// Show first error detail if any errors occurred.
+							if ( data.cumulative_errors > 0 && data.first_error ) {
+								html += '<p><em>' + data.first_error + '</em></p>';
+							}
+
+							html += '</div>';
+							$message.html( html );
+							finishReindex();
+						} else {
+							// Process the next batch, forwarding cumulative counters.
+							processBatch(
+								data.next_page,
+								data.cumulative_indexed,
+								data.cumulative_skipped,
+								data.cumulative_errors
+							);
+						}
+					},
+					error: function( jqXHR, textStatus ) {
+						$fill.css( 'width', '100%' ).addClass( 'wcss-progress-bar__fill--error' );
+						$message.html(
+							'<div class="notice notice-error inline"><p>' +
+							'An unexpected error occurred during indexing (' + textStatus + '). ' +
+							'Some products may not have been indexed. Check your server error logs.' +
+							'</p></div>'
+						);
+						finishReindex();
+					}
+				} );
+			}
+
+			/**
+			 * Reset UI state after reindex completes or fails.
+			 */
+			function finishReindex() {
+				setButtonsDisabled( false );
+				$button.text( wcss_admin.reindex_now_text );
+				$spinner.removeClass( 'is-active' );
+			}
 		} );
 	}
 
@@ -108,6 +256,7 @@
 		toggleProviderFields();
 		toggleStorageFields();
 		handleReindex();
+		handleReindexNow();
 
 		$( '#wcss-embedding-provider' ).on( 'change', toggleProviderFields );
 		$( '#wcss-vector-storage' ).on( 'change', toggleStorageFields );

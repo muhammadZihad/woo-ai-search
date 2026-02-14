@@ -1,0 +1,24 @@
+{
+	"name": "wcss/wc-semantic-search",
+	"description": "Semantic product search for WooCommerce using AI embeddings.",
+	"type": "wordpress-plugin",
+	"license": "GPL-2.0-or-later",
+	"minimum-stability": "stable",
+	"prefer-stable": true,
+	"require": {
+		"php": ">=7.4",
+		"symfony/var-dumper": "^5.4 || ^6.0 || ^7.0"
+	},
+	"autoload": {
+		"psr-4": {
+			"WCSS\\": "includes/"
+		},
+		"files": [
+			"includes/helpers.php"
+		]
+	},
+	"config": {
+		"optimize-autoloader": true,
+		"sort-packages": true
+	}
+}

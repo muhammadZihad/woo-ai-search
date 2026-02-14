@@ -60,56 +60,34 @@ define( 'WCSS_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'WCSS_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 
 /**
- * PSR-4-style autoloader for the WCSS namespace.
+ * Load Composer autoloader.
  *
- * Maps WCSS\ namespace to the includes/ directory. Class names are converted
- * from Capitalized_Words to hyphenated-lowercase with a class- prefix.
- * Interface files use an interface- prefix instead.
+ * Handles class autoloading for the WCSS namespace (via classmap),
+ * Symfony VarDumper, and the helpers.php file that provides dd()/dump().
  *
- * @since 1.0.0
- *
- * @param string $class_name The fully-qualified class name.
- * @return void
+ * @since 1.1.0
  */
-function wcss_autoloader( $class_name ) {
-	$prefix     = 'WCSS\\';
-	$base_dir   = WCSS_PLUGIN_DIR . 'includes/';
-	$prefix_len = strlen( $prefix );
+$wcss_autoloader = WCSS_PLUGIN_DIR . 'vendor/autoload.php';
 
-	if ( 0 !== strncmp( $prefix, $class_name, $prefix_len ) ) {
-		return;
-	}
-
-	$relative_class = substr( $class_name, $prefix_len );
-	$parts          = explode( '\\', $relative_class );
-	$class_file     = array_pop( $parts );
-
-	// Determine file prefix based on whether this is an interface.
-	if ( substr( $class_file, -10 ) === '_Interface' ) {
-		$file_prefix = 'interface-';
-		// Strip the _Interface suffix since the file prefix already indicates the type.
-		$class_file = substr( $class_file, 0, -10 );
-	} else {
-		$file_prefix = 'class-';
-	}
-
-	// Convert class name to file name: Capitalized_Words => capitalized-words.
-	$file_name = $file_prefix . str_replace( '_', '-', strtolower( $class_file ) ) . '.php';
-
-	// Build the subdirectory path from namespace parts.
-	$sub_dir = '';
-	if ( ! empty( $parts ) ) {
-		$sub_dir = strtolower( implode( '/', $parts ) ) . '/';
-	}
-
-	$file = $base_dir . $sub_dir . $file_name;
-
-	if ( file_exists( $file ) ) {
-		require_once $file;
-	}
+if ( file_exists( $wcss_autoloader ) ) {
+	require_once $wcss_autoloader;
+} else {
+	// Composer not installed — show admin notice and bail.
+	add_action(
+		'admin_notices',
+		function () {
+			echo '<div class="notice notice-error"><p>';
+			echo esc_html__(
+				'WC Semantic Search: Composer dependencies are not installed. Please run "composer install" in the plugin directory.',
+				'wc-semantic-search'
+			);
+			echo '</p></div>';
+		}
+	);
+	return;
 }
 
-spl_autoload_register( 'wcss_autoloader' );
+unset( $wcss_autoloader );
 
 /**
  * Run activation routines.
